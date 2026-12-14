@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+*.log
+*.apk
+*.jks
+.gradle/
+.idea/
+build/
+local.properties
+.DS_Store
