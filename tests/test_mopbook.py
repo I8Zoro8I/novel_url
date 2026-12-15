@@ -64,6 +64,9 @@ class MopbookDownloads(unittest.TestCase):
         rows = self.store.rows("SELECT title,sha FROM chapters ORDER BY pos")
         self.assertEqual([r["title"] for r in rows], ["第一章", "第二章"])
         self.assertEqual(self.store.read(rows[0]["sha"]), "第一段\n第二段")
+        self.calls.clear()
+        self.assertEqual(self.download_book()["done"], 2)
+        self.assertEqual(self.calls, [BOOK])
 
     def test_missing_or_unrelated_next_chapter_does_not_publish_partial_book(self):
         for next_chapter in ("#", "https://other.example/book/TEST-2.html", "/book/TEST-1.html"):

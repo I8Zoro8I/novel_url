@@ -30,7 +30,8 @@ class Store:
                 if db.execute("PRAGMA user_version").fetchone()[0] < version:
                     db.executescript("BEGIN;\n" + file.read_text("utf8") +
                                      f"\nPRAGMA user_version={version};\nCOMMIT;")
-            db.execute("UPDATE jobs SET state='queued' WHERE state='running'")
+            db.execute("UPDATE jobs SET state='queued' WHERE state='analyzing'")
+            db.execute("UPDATE jobs SET state='resuming' WHERE state='running'")
             db.execute("""UPDATE jobs SET state='verification_required',speed=0,
                        error='验证窗口已关闭，请重新打开。'
                        WHERE state IN ('verification_queued','verification_opening','verifying')""")
@@ -94,7 +95,7 @@ class Store:
                      book, item["id"], item["url"], sha, task)
         return sha
 
-    def publish(self, job, book, chapters, duplicates):
+    def publish(self, job, book, chapters):
         version = secrets.token_hex(12)
         folder = self.root / "exports" / version
         folder.mkdir(parents=True)
@@ -123,7 +124,8 @@ class Store:
                 os.fsync(f.fileno())
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("UPDATE jobs SET state='complete',speed=0 WHERE id=? AND state='running'",
+            if not db.execute("""UPDATE jobs SET state='complete',speed=0,failed=0,error='',
+                               snapshot=NULL,partial=NULL WHERE id=? AND state='running'""",
                               (job,)).rowcount:
                 return
             book.update(version=version, updated=now(), total=len(chapters))
@@ -138,9 +140,6 @@ class Store:
                 (book["id"], ch["id"], i, ch["title"], ch["url"], ch["sha"])
                 for i, ch in enumerate(chapters)))
             db.execute("DELETE FROM cache WHERE book=?", (book["id"],))
-
-            db.executemany("INSERT OR REPLACE INTO cache VALUES(?,?,?,?,?)", (
-                (book["id"], ch["id"], ch["url"], ch["sha"], job) for ch in duplicates))
 
     def merge(self, changes, since):
         with self.db() as db:

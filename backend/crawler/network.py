@@ -41,36 +41,30 @@ class Network:
     def __init__(self, *, system_proxy=False):
         self.system_proxy = system_proxy
         self.client = self.make_client()
-        self.verified_clients = {}
+        self.browser = None
         self.rules = {}
         self.last = 0
 
-    def make_client(self, cookies=None):
+    def make_client(self):
         return httpx.Client(timeout=20, headers={"User-Agent": AGENT},
-                            trust_env=self.system_proxy, cookies=cookies)
+                            trust_env=self.system_proxy)
 
     def close(self):
+        if self.browser:
+            self.browser.close()
+            self.browser = None
         self.client.close()
-        for client in self.verified_clients.values():
-            client.close()
-        self.verified_clients.clear()
-
-    def use_verification(self, url, cookies):
-        target = httpx.URL(url)
-        key = target.scheme, target.netloc
-        if key in self.verified_clients:
-            self.verified_clients[key].close()
-        self.verified_clients[key] = self.make_client(cookies)
 
     def request(self, url, delay):
         target = httpx.URL(url)
-        client = self.verified_clients.get((target.scheme, target.netloc), self.client)
         for attempt in range(3):
             check_public(url)
             time.sleep(max(0, self.last + delay - time.monotonic()))
             self.last = time.monotonic()
             try:
-                with client.stream("GET", target) as res:
+                if self.browser and self.browser.matches(url):
+                    return self.browser.request(url)
+                with self.client.stream("GET", target) as res:
                     if res.status_code in (502, 503, 504) and attempt < 2:
                         time.sleep(2 ** attempt)
                         continue
@@ -110,8 +104,11 @@ class Network:
             if res.is_redirect and "location" in res.headers:
                 url = urljoin(url, res.headers["location"])
                 continue
-            if res.headers.get("cf-mitigated", "").lower() == "challenge" and res.status_code in (403, 503):
+            if res.headers.get("cf-mitigated", "").lower() == "challenge":
                 raise HumanVerification(url)
+            if res.status_code not in (404, 410) and re.search(rb"<(?:html|form|title)\b", raw[:4096], re.I):
+                check_access(url, BeautifulSoup(raw, "html.parser"))
+                raise ValueError("无法确认 robots.txt 规则，网站返回了网页")
             if res.status_code not in (404, 410):
                 res.raise_for_status()
             rule = RobotFileParser()
@@ -133,12 +130,14 @@ class Network:
             raise ValueError("网站 robots.txt 禁止访问")
         return max(1, rule.crawl_delay(AGENT) or 0)
 
-    def fetch(self, url, *, html=False):
+    def fetch(self, url, *, html=False, same_origin=None):
         for _ in range(6):
             url = normal(url)
+            if same_origin and urlsplit(url)[:2] != urlsplit(same_origin)[:2]:
+                raise ValueError("拒绝跨来源加载")
             res, raw = self.get(url, self.allowed_delay(url), "打开页面")
             challenge = res.headers.get("cf-mitigated", "").lower() == "challenge"
-            if html and (res.status_code in (403, 503) or res.is_success and challenge):
+            if challenge or res.status_code in (401, 403, 503):
                 check_access(url, BeautifulSoup(raw, "html.parser"), challenge)
             if res.is_redirect and "location" in res.headers:
                 url = urljoin(url, res.headers["location"])
@@ -148,6 +147,13 @@ class Network:
         raise ValueError("重定向次数过多")
 
     def page(self, url):
+        if self.browser and self.browser.matches(url):
+            check_public(url)
+            self.allowed_delay(url)
+            return self.browser.page(url, self)
+        return self.html_page(url)
+
+    def html_page(self, url):
         url, raw, encoding = self.fetch(url, html=True)
         match = re.search(rb'charset\s*=\s*["\x27]?([\w-]+)', raw[:4096], re.I)
         enc = match[1].decode() if match else encoding or "utf-8"
@@ -155,6 +161,6 @@ class Network:
             enc = "gb18030"
         try:
             text = raw.decode(enc)
-        except UnicodeDecodeError:
-            text = raw.decode("gb18030")
+        except (LookupError, UnicodeDecodeError):
+            text = raw.decode("gb18030" if enc.lower() == "utf-8" else "utf-8")
         return url, BeautifulSoup(text, "html.parser")

@@ -5,6 +5,7 @@ data/
 *.log
 *.apk
 *.jks
+android/keystore-password.txt
 .gradle/
 .idea/
 build/

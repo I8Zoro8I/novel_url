@@ -14,7 +14,7 @@ from backend.api import create
 from backend.crawler.challenge import HumanVerification, VerificationInterrupted
 from backend.crawler.engine import Engine
 from backend.crawler.network import Network
-from backend.crawler.verification import site_cookies, verify
+from backend.crawler.verification import BrowserSession, verify
 from backend.storage import Store
 from tests.test_engine import Fake, URL
 
@@ -29,9 +29,6 @@ class ProtectedBook(Fake):
             return url, BeautifulSoup("<title>人机验证</title>", "html.parser")
         return super().page(url)
 
-    def use_verification(self, url, cookies):
-        self.verified = url == self.challenged and cookies == "test session"
-
 
 class VerificationTests(unittest.TestCase):
     def setUp(self):
@@ -43,6 +40,8 @@ class VerificationTests(unittest.TestCase):
 
     def drain(self):
         self.engine.pool.submit(lambda: None).result(timeout=5)
+        self.engine.verification_pool.submit(lambda: None).result(timeout=5)
+        self.engine.pool.submit(lambda: None).result(timeout=5)
 
     def row(self, job):
         return self.store.one("SELECT * FROM jobs WHERE id=?", job)
@@ -50,7 +49,7 @@ class VerificationTests(unittest.TestCase):
     def test_confirm_reuses_cached_chapters(self):
         ready = threading.Event()
 
-        def verifier(net, url, opened, confirmed, check):
+        def verifier(net, url, opened, confirmed, check, **kwargs):
             self.assertEqual(url, self.net.challenged)
             opened()
             ready.set()
@@ -58,7 +57,8 @@ class VerificationTests(unittest.TestCase):
             while time.monotonic() < end:
                 check()
                 if confirmed():
-                    return "test session"
+                    net.verified = True
+                    return
                 time.sleep(.01)
             self.fail("No verification confirmation received")
 
@@ -80,10 +80,10 @@ class VerificationTests(unittest.TestCase):
         self.drain()
         self.assertEqual((self.row(job)["state"], self.row(job)["done"], self.row(job)["verification_url"]),
                          ("complete", 3, None))
-        self.assertEqual(self.net.calls, [URL, self.net.challenged, URL.replace("catalog", "3")])
+        self.assertEqual(self.net.calls, [self.net.challenged, URL.replace("catalog", "3")])
 
     def test_closed_window_can_reopen_or_cancel(self):
-        def closed(net, url, opened, confirmed, check):
+        def closed(net, url, opened, confirmed, check, **kwargs):
             opened()
             raise VerificationInterrupted("验证窗口已关闭")
 
@@ -100,7 +100,7 @@ class VerificationTests(unittest.TestCase):
     def test_pausing_verification_window_releases_worker(self):
         ready = threading.Event()
 
-        def verifier(net, url, opened, confirmed, check):
+        def verifier(net, url, opened, confirmed, check, **kwargs):
             opened()
             ready.set()
             end = time.monotonic() + 5
@@ -114,9 +114,22 @@ class VerificationTests(unittest.TestCase):
         self.drain()
         self.engine.control(job, "verify")
         self.assertTrue(ready.wait(5))
+        other = self.engine.submit("https://other.example/catalog")
+        self.engine.pool.submit(lambda: None).result(timeout=5)
+        self.assertEqual(self.row(other)["state"], "complete")
+        self.assertEqual(self.row(job)["state"], "verifying")
         self.engine.control(job, "defer_verification")
         self.drain()
         self.assertEqual(self.row(job)["state"], "verification_required")
+
+    def test_sms_login_and_slider_are_interactive_but_paywalls_stop(self):
+        from backend.crawler.challenge import check_access
+        for html in ('<input autocomplete="one-time-code">', '<title>登录</title>',
+                     '<div class="slider-captcha"></div>', '<title>点选验证</title>'):
+            with self.subTest(html=html), self.assertRaises(HumanVerification):
+                check_access(URL, BeautifulSoup(html, "html.parser"))
+        with self.assertRaisesRegex(ValueError, "访问限制"):
+            check_access(URL, BeautifulSoup('<div class="paywall"><input type="password"></div>', "html.parser"))
 
     def test_restart_recovers_waiting_without_opening_window(self):
         job = self.store.execute("INSERT INTO jobs (url,state,verification_url) VALUES (?,?,?)",
@@ -131,11 +144,12 @@ class VerificationTests(unittest.TestCase):
         local = TestClient(app, client=("127.0.0.1", 1234), headers=headers)
         job = remote.post("/api/jobs", json={"url": URL}).json()["id"]
         self.drain()
-        self.assertEqual(remote.get("/api/jobs").json()[0]["state"], "verification_required")
+        self.assertEqual(remote.get("/api/jobs").json()[0]["state"], "waiting_verification")
+        self.assertEqual(remote.get("/api/jobs").json()[0]["verification_phase"], "verification_required")
         self.assertNotIn("verification_url", remote.get("/api/jobs").json()[0])
         for action in ("verify", "verified", "defer_verification"):
             self.assertEqual(remote.post(f"/api/jobs/{job}/{action}").status_code, 403)
-        def closed(*args):
+        def closed(*args, **kwargs):
             raise VerificationInterrupted("Closed")
 
         self.engine.verifier = closed
@@ -148,8 +162,9 @@ class VerificationTests(unittest.TestCase):
             (403, {}, b"<title>Verify you are human</title>", HumanVerification),
             (403, {}, b"Forbidden", httpx.HTTPStatusError),
             (429, {}, b"Too many requests", httpx.HTTPStatusError),
-            (401, {}, b"<title>Verify you are human</title>", httpx.HTTPStatusError),
-            (403, {}, b"<form id='captcha'><input type='password'></form>", ValueError),
+            (401, {}, b"<title>Verify you are human</title>", HumanVerification),
+            (403, {}, b"<form id='captcha'><input type='password'></form>", HumanVerification),
+            (403, {}, b"<div class='paywall'></div>", ValueError),
         ):
             with self.subTest(code=code, body=body):
                 net = Network()
@@ -163,30 +178,14 @@ class VerificationTests(unittest.TestCase):
                     net.page(URL)
                 self.assertEqual(isinstance(result.exception, HumanVerification), expected is HumanVerification)
 
-    def test_verification_cookies_stay_on_origin_and_path(self):
-        attrs = dict(name="session", value="test", expires=-1, secure=True, path="/books")
-        cookies = site_cookies([dict(attrs, domain=".example.com"),
-                                dict(attrs, domain="unrelated.example", name="unrelated")], "read.example.com")
-        seen = {}
-
-        def handle(req):
-            seen[str(req.url)] = req.headers.get("cookie")
-            return httpx.Response(200)
-
-        def client(cookies=None):
-            return httpx.Client(cookies=cookies, transport=httpx.MockTransport(handle))
-
-        net = Network()
-        self.addCleanup(net.close)
-        net.client.close()
-        net.client = client()
-        with patch.object(net, "make_client", side_effect=client):
-            net.use_verification("https://read.example.com/books/", cookies)
-        with patch("backend.crawler.network.check_public"), patch("backend.crawler.network.time.sleep"):
-            for url in ("https://read.example.com/books/2", "https://read.example.com/other",
-                        "https://other.example.com/books/2", "http://read.example.com/books/2"):
-                net.request(url, 1)
-        self.assertEqual(list(seen.values()), ["session=test", None, None, None])
+    def test_browser_is_scoped_to_origin(self):
+        browser = BrowserSession(URL)
+        self.addCleanup(browser.close)
+        self.assertTrue(browser.matches(URL + "/2"))
+        for address in ("http://books.example/catalog", "https://other.example/catalog"):
+            self.assertFalse(browser.matches(address))
+            with self.assertRaises(ValueError):
+                browser.request(address)
 
     def test_challenged_robots_must_be_checked_again_before_downloading(self):
         calls = []
@@ -216,7 +215,7 @@ class VerificationTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("TEST_RENDER"), "optional visible Edge verification")
 class EdgeVerification(unittest.TestCase):
-    def test_window_returns_http_only_session_after_form_submission(self):
+    def test_window_retains_http_only_session_after_form_submission(self):
         from playwright.sync_api import BrowserType
 
         class Site(BaseHTTPRequestHandler):
@@ -266,8 +265,10 @@ class EdgeVerification(unittest.TestCase):
               patch("backend.crawler.verification.normal", side_effect=lambda u: u),
               patch("backend.crawler.verification.check_public"),
               patch.object(net, "allowed_delay", return_value=1)):
-            cookies = verify(net, url, submit_fixture, lambda: True, lambda: None, timeout=5)
+            verify(net, url, lambda: None, lambda: True, lambda: None, timeout=5, rejected=submit_fixture)
+            self.assertTrue(browser.is_connected())
+            self.assertEqual(net.browser.request(url + "/chapter")[0].status_code, 200)
+            self.assertEqual(net.browser.page(url, net)[1].h1.text, "Public book")
         self.assertEqual(net.client.get(url).status_code, 403)
-        with httpx.Client(cookies=cookies, trust_env=False) as verified:
-            self.assertEqual(verified.get(url).status_code, 200)
+        net.close()
         self.assertFalse(browser.is_connected())

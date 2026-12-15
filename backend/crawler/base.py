@@ -2,6 +2,7 @@ import re
 from urllib.parse import urlsplit, urljoin
 
 from .challenge import check_access
+from .heuristics import dynamic_shell
 from .network import normal
 
 
@@ -45,7 +46,7 @@ class Adapter:
         # Same-origin CAPTCHA redirects can contain short-lived challenge parameters.
         verification_url = entry.geturl() if (entry.scheme, entry.netloc) == (target.scheme, target.netloc) else url
         check_access(verification_url, soup)
-        if self.render_selector:
+        if self.render_selector or dynamic_shell(soup):
             from .render import render
             soup = render(network, url, soup, self.render_selector)
             check_access(url, soup)

@@ -109,29 +109,36 @@ function manage() {
     <div class="actions">${btn('重新下载','fresh',b.id)+btn('删除书籍','remove',b.id,'danger')}</div>`)
 }
 function add() {
-  dialog('添加小说', `<form id="add"><label>目录页或章节页 URL<input name="url" type="url" placeholder="https://" required autofocus></label>
-    <p>请仅下载允许个人保存的公开作品。已适配古文岛古籍和常见静态目录。</p>
+  dialog('添加小说', `<form id="add"><label>小说网址<input name="url" type="url" placeholder="https://" required autofocus></label>
+    <p>请仅下载允许个人保存的公开作品。</p>
     ${btn('填入《三国演义》示例','sample','','link')} <button class="primary">开始下载</button></form>`)
 }
+const prompted = new Set()
 async function jobs() {
   const rows = await request('/jobs')
   if (route !== 'jobs') return
-  const names = {running:'下载中',queued:'排队中',paused:'已暂停',cancelled:'已取消',failed:'失败',complete:'已完成',
+  const names = {downloading:'下载中',analyzing:'正在分析',resuming:'正在恢复',pending:'排队中',paused:'已暂停',cancelled:'已取消',failed:'失败',completed:'已完成',
     verification_required:'待人工验证',verification_queued:'验证排队中',verification_opening:'正在打开验证窗口',verifying:'等待验证确认'}
   const canVerify = ['localhost','127.0.0.1','[::1]'].includes(location.hostname)
   const verificationWindow = ['verification_queued','verification_opening','verifying']
+  const waiting = rows.find(j=>j.verification_phase==='verification_required' && !prompted.has(j.id))
+  if (canVerify && waiting && !$('popup').open) {
+    prompted.add(waiting.id)
+    dialog('需要人工验证', `<p>${esc(waiting.title)}</p><p>${esc(new URL(waiting.url).hostname)}</p>
+      <div class="actions">${btn('打开验证窗口','verify',waiting.id,'primary')}${btn('稍后验证','close')}</div>`)
+  }
   $('view').innerHTML = head('下载管理',btn('＋ 添加小说','add','','primary')) +
-    (rows.map(j=>`<div class="panel"><div class="row"><b>${esc(j.title)}</b><small>${names[j.state]}</small></div>
+    (rows.map(j=>`<div class="panel"><div class="row"><b>${esc(j.title)}</b><small>${names[j.verification_phase||j.state]}</small></div>
       <progress max="${j.total||1}" value="${j.done}"></progress>
       <div class="row"><span>${j.done} / ${j.total} 章　失败 ${j.failed}　${(j.speed/1024).toFixed(1)} KB/s</span><div class="actions">
-      ${['running','queued'].includes(j.state)?btn('暂停','pause',j.id):''}
+      ${['downloading','analyzing','resuming','pending'].includes(j.state)?btn('暂停','pause',j.id):''}
       ${['paused','failed'].includes(j.state)?btn(j.state==='failed'?'重试':'继续','resume',j.id):''}
-      ${canVerify && j.state==='verification_required'?btn('打开验证窗口','verify',j.id,'primary'):''}
-      ${canVerify && j.state==='verifying'?btn('我已验证，继续下载','verified',j.id,'primary'):''}
-      ${canVerify && verificationWindow.includes(j.state)?btn('稍后验证','defer_verification',j.id):''}
-      ${(['paused','running','queued','verification_required'].includes(j.state) || verificationWindow.includes(j.state))?btn('取消','cancel',j.id,'danger'):''}
-      ${j.state==='complete'?btn('查看书籍','detail',j.book):''}</div></div>
-      ${!canVerify && (j.state==='verification_required' || verificationWindow.includes(j.state))?'<p>请在运行拾卷的电脑上打开本机书库完成验证。</p>':''}
+      ${canVerify && j.verification_phase==='verification_required'?btn('打开验证窗口','verify',j.id,'primary'):''}
+      ${canVerify && j.verification_phase==='verifying'?btn('我已验证，继续下载','verified',j.id,'primary'):''}
+      ${canVerify && verificationWindow.includes(j.verification_phase)?btn('稍后验证','defer_verification',j.id):''}
+      ${['paused','downloading','analyzing','resuming','pending','waiting_verification'].includes(j.state)?btn('取消','cancel',j.id,'danger'):''}
+      ${j.state==='completed'?btn('查看书籍','detail',j.book):''}</div></div>
+      ${!canVerify && j.state==='waiting_verification'?'<p>请在运行拾卷的电脑上打开本机书库完成验证。</p>':''}
       ${j.error?`<p class="danger">${esc(j.error)}</p>`:''}</div>`).join('') || '<div class="empty">暂无下载任务</div>')
 }
 function settings() {
@@ -236,6 +243,7 @@ async function action(a,id) {
     case 'pause': case 'resume': case 'cancel': case 'verify': case 'verified': case 'defer_verification':
       if (a==='cancel' && !confirm('取消此任务？已校验章节可在下次更新时复用。')) return
       await request('/jobs/'+id+'/'+a,{})
+      if (a==='verify') $('popup').close()
       return jobs()
     default: return readerAction(a,id)
   }

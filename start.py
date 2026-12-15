@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--local", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--system-proxy", action="store_true", help="下载使用 Windows 或环境中的代理设置")
+    parser.add_argument("--download", action="append", default=[], help="启动时添加小说网址，可重复指定")
     opt = parser.parse_args()
     root = Path(opt.data).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -49,7 +50,7 @@ def main():
     print("拾卷  |  PC", local, "\n手机地址", "  ".join(addr) or "本机模式",
           "\n连接码", store.config["token"], "\n请仅在可信局域网使用，按 Ctrl+C 停止。", flush=True)
     engine = Engine(store, partial(Network, system_proxy=opt.system_proxy))
-    app = create(store, engine=engine, addresses=addr)
+    app = create(store, engine=engine, addresses=addr, downloads=opt.download)
     if not opt.no_browser:
         threading.Timer(1.5, webbrowser.open, args=(local + "#" + store.config["token"],)).start()
     uvicorn.run(app, host="127.0.0.1" if opt.local else "0.0.0.0", port=opt.port,

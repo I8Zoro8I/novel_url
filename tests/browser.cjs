@@ -15,6 +15,8 @@ async function main(){
     const pc=await page(1280)
     const click=(p,act)=>p.locator(`[data-act="${act}"]`).first().click()
     await pc.goto(host+'/#'+token)
+    await pc.locator('[data-act=go][data-id=jobs]').click()
+    await pc.getByText('已完成',{exact:true}).waitFor()
     await click(pc,'detail')
     await pc.locator('.chapter').nth(1).waitFor()
     await click(pc,'chapter')

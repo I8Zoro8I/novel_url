@@ -85,7 +85,7 @@ class Downloads(unittest.TestCase):
         self.net.calls.clear()
         self.engine.control(job["id"], "resume")
         self.engine.pool.submit(lambda: None).result()
-        self.assertEqual(self.net.calls, [URL, URL.replace("catalog", "5")])
+        self.assertEqual(self.net.calls, [URL.replace("catalog", "5")])
         self.assertEqual(self.store.one("SELECT total FROM books")["total"], 6)
 
     def test_pause_cancel(self):
@@ -104,7 +104,8 @@ class Downloads(unittest.TestCase):
     def test_content_duplicate_and_damage(self):
         self.net.extra[3] = "2"
         self.run_job()
-        self.assertEqual(self.store.one("SELECT total FROM books")["total"], 2)
+        self.assertEqual(self.store.one("SELECT total FROM books")["total"], 3)
+        self.assertEqual(self.store.one("SELECT COUNT(DISTINCT sha) AS n FROM chapters")["n"], 2)
         sha = self.store.one("SELECT sha FROM chapters WHERE pos=0")["sha"]
         (self.store.root / "objects" / sha).write_bytes(b"broken")
         self.run_job()
@@ -112,3 +113,20 @@ class Downloads(unittest.TestCase):
         self.net.calls.clear()
         self.run_job(fresh=True)
         self.assertEqual(len(self.net.calls), 4)
+
+    def test_invalid_cached_promotion_requires_fetch(self):
+        self.run_job()
+        ch = self.store.one("SELECT * FROM chapters WHERE pos=1")
+        self.store.stage(ch["book"], ch, "fakebook.com", 1)
+        self.net.calls.clear()
+        self.assertEqual(self.run_job()["state"], "complete")
+        self.assertEqual(self.net.calls, [URL, URL.replace("catalog", "2")])
+
+    def test_errors_do_not_log_redirect_parameters(self):
+        def fail(url):
+            raise ValueError("failed https://books.example/captcha?key=private")
+
+        self.net.page = fail
+        with self.assertLogs("novel", level="ERROR") as logs:
+            job = self.run_job()
+        self.assertNotIn("private", job["error"] + str(logs.output))

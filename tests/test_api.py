@@ -24,7 +24,11 @@ class API(unittest.TestCase):
         self.e.pool.submit(lambda: None).result()
         b = self.c.get("/api/books").json()[0]
         path = "/api/books/" + b["id"]
-        ch = self.c.get(path).json()["chapters"][0]
+        detail = self.c.get(path).json()
+        self.assertEqual(detail["description"], b["summary"])
+        self.assertEqual(detail["source_url"], URL)
+        self.assertEqual([c["index"] for c in detail["chapters"]], [0, 1, 2])
+        ch = detail["chapters"][0]
         sha = ch["sha"]
         self.assertEqual(digest(self.c.post("/api/bodies", json={"hashes": [sha]}).json()[sha]), sha)
         for ext in ["txt", "html"]:

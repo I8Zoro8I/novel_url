@@ -23,10 +23,10 @@ python start.py
 
 ## 功能范围
 
-- 已适配古文岛目录及章节页，也支持 Standard Ebooks 的书籍介绍页、目录页及章节页。可用 [三国演义目录](https://www.gushiwen.cn/guwen/book_7c943e528bd4.aspx)、[第一回](https://www.gushiwen.cn/guwen/bookv_6dacadad4420.aspx) 或 [Standard Ebooks 的《金银岛》](https://standardebooks.org/ebooks/robert-louis-stevenson/treasure-island) 测试。其他站点尝试使用通用静态规则，站点结构不同或变化时可能需要单独适配。
-- 遇到可识别的人机验证时，任务会等待用户在本机打开 Edge 窗口验证，完成后续传。需要可选 Playwright 组件。不代解验证码，也不绕过登录、付费、robots.txt 或其他明确访问限制。
+- 粘贴详情、目录或章节网址，自动提取元数据、识别目录与正文、合并分页。新域名默认使用通用解析器，不必选择站点。可用 [三国演义第一回](https://www.gushiwen.cn/guwen/bookv_6dacadad4420.aspx) 或 [金银岛](https://standardebooks.org/ebooks/robert-louis-stevenson/treasure-island) 测试。页面结构、广告和章节编号并不统一，建议核对首末章与目录条数。
+- 下载管理提示人工验证时，在本机打开 Edge 窗口，手动完成后点「我已验证，继续下载」。请保留该窗口到任务完成。Windows 1.1.5 包含 Playwright，仍需安装 Edge。不代解验证码，也不绕过登录、付费、robots.txt 或其他明确访问限制。
 - 阅读器将同一份已校验正文显示为纯文本或 HTML 段落，支持目录、跳转、日夜模式、字体、行距和书签。PC 可用左右方向键切章。暂不导入外部 TXT/HTML 文件。
-- 下载器分章续传，失败时保留上一完整版本。增量更新不会强制检查已下载正文是否被作者修改，需要时在「管理」中使用「重新下载」。
+- 目录和多页章节支持从已保存的分页断点恢复，失败时保留上一完整版本。增量更新不检查已下载正文是否改写；需要时在「管理」中使用「重新下载」。
 - 手机需先从 PC 取得书籍，关闭 PC 后可读本地副本。手机删除副本不会删除 PC 书籍。连接码为书库共享密钥，尚未提供逐台设备授权或吊销功能。
 
 ## 工程与测试

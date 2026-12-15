@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .crawler.engine import ACTIVE, Engine
+from .crawler.engine import ACTIVE, VERIFY_STATES, Engine
 from .crawler.registry import SITES, configure, rules_for
 from .storage import Store, now
 
@@ -42,17 +42,21 @@ class Batch(BaseModel):
     hashes: list[str] = Field(max_length=12)
 
 
-def create(store: Store, engine=None, addresses=()):
+def create(store: Store, engine=None, addresses=(), downloads=()):
     engine = engine or Engine(store)
     configure(rules_for(store))
 
     @asynccontextmanager
     async def lifespan(app):
         engine.start()
-        yield
-        engine.close()
+        try:
+            for url in downloads:
+                engine.submit(url)
+            yield
+        finally:
+            engine.close()
 
-    app = FastAPI(title="拾卷", version="1.0", lifespan=lifespan, redoc_url=None)
+    app = FastAPI(title="拾卷", version="1.1.5", lifespan=lifespan, redoc_url=None)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
@@ -89,7 +93,8 @@ def create(store: Store, engine=None, addresses=()):
     def save_rules(body: list[dict[str, str]]):
         with engine.lock:
             if store.one("""SELECT 1 FROM jobs WHERE state IN
-                         ('queued','running','verification_queued','verification_opening','verifying')"""):
+                         ('queued','analyzing','resuming','running',
+                          'verification_queued','verification_opening','verifying')"""):
                 raise HTTPException(409, "请先暂停正在运行的任务")
             configure(body)
             store.execute("INSERT OR REPLACE INTO config VALUES('rules',?)", json.dumps(body))
@@ -106,8 +111,9 @@ def create(store: Store, engine=None, addresses=()):
             row = db.execute("SELECT * FROM books WHERE id=?", (bid,)).fetchone()
             if row is None:
                 raise HTTPException(404, "未找到书籍")
-            return dict(row) | {"chapters": [dict(c) for c in db.execute(
-                "SELECT id,title,url,sha FROM chapters WHERE book=? ORDER BY pos", (bid,))],
+            return dict(row) | {"description": row["summary"], "source_url": row["url"],
+                "chapters": [dict(c) for c in db.execute(
+                'SELECT id,title,url,sha,pos AS "index" FROM chapters WHERE book=? ORDER BY pos', (bid,))],
                 "path": str(store.root / "exports" / row["version"])}
 
     @api.patch("/books/{bid}")
@@ -149,8 +155,16 @@ def create(store: Store, engine=None, addresses=()):
 
     @api.get("/jobs")
     def jobs():
-        return store.rows("""SELECT id,url,book,title,state,fresh,done,total,failed,speed,error
+        rows = store.rows("""SELECT id,url,book,title,state,fresh,done,total,failed,speed,error
                           FROM jobs ORDER BY id DESC LIMIT 200""")
+        names = {"queued": "pending", "running": "downloading", "complete": "completed"}
+        for row in rows:
+            status = row["state"]
+            if status in VERIFY_STATES:
+                row.update(state="waiting_verification", verification_phase=status)
+            else:
+                row["state"] = names.get(status, status)
+        return rows
 
     @api.post("/jobs")
     def submit(body: Download):

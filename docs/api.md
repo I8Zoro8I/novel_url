@@ -6,7 +6,7 @@
 |---|---|---|
 | GET | /info | 书库标识 library、地址、服务器时间与解析器 |
 | GET | /books | 元数据列表，含 id、title、alias、url、original、site、author、summary、cover、category、updated、version、total、latest |
-| GET | /books/{id} | 加入导出路径 path 和有序 chapters，每章含 id、title、url、sha |
+| GET | /books/{id} | 加入 description（summary）、source_url（url）、导出路径 path 和有序 chapters，每章含 id、title、url、index（从 0 起）、sha。正文通过 /bodies 获取 |
 | PATCH | /books/{id} | 提交 alias 与 category 两个字符串 |
 | DELETE | /books/{id} | 删除 PC 书籍 |
 | GET | /books/{id}/export/{fmt} | 下载 txt 或 html |
@@ -16,7 +16,9 @@
 | GET / PUT | /rules | 查看或替换自定义站点规则数组 |
 | POST | /sync | 合并阅读状态并返回 changes 和 cursor |
 
-任务包括 state、done、total、failed、speed（正文 UTF-8 字节/秒）、error。状态依次为 queued、running、complete。可转入 paused、failed、cancelled。人工验证经过 verification_required、verification_queued、verification_opening、verifying，用户确认后回到 running。新书在首次完整发布后出现在 /books。
+任务包括 state、done、total、failed、speed（正文 UTF-8 字节/秒）、error。1.1.5 对外状态改为 `pending`、`analyzing`、`downloading`、`completed`，另有 `paused`、`resuming`、`failed`、`cancelled`。动态目录的 total 可能增长。新书在首次完整发布后出现在 /books。
+
+人工验证统一为 `waiting_verification`，`verification_phase` 细分为 verification_required、verification_queued、verification_opening、verifying。仅本机可发出 `verify` 打开窗口、`verified` 确认、`defer_verification` 稍后处理。验证未通过时保留当前窗口，成功后进入 `resuming`。API 不返回内部验证地址或会话。
 
 ## 同步示例
 
