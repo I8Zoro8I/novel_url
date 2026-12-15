@@ -4,8 +4,11 @@ import soupsieve
 
 from .base import Adapter
 from .sites.guwendao import Guwen
+from .sites.mopbook import Mopbook
+from .sites.qidiy import Qidiy
+from .sites.standard_ebooks import StandardEbooks
 
-BUILTIN = [Guwen(), Adapter()]
+BUILTIN = [Guwen(), Qidiy(), StandardEbooks(), Mopbook(), Adapter()]
 SITES = BUILTIN[:]
 FIELDS = ("title", "author", "summary", "cover", "links", "content", "back", "next_list", "next_body")
 

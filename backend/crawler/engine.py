@@ -4,11 +4,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from ..storage import digest
+from .challenge import HumanVerification, VerificationInterrupted
 from .network import Network, normal
 from .registry import choose
+from .verification import verify
 
 log = logging.getLogger("novel")
-ACTIVE = ("queued", "running", "paused")
+VERIFY_WINDOW = ("verification_opening", "verifying")
+VERIFY_STATES = ("verification_required", "verification_queued", *VERIFY_WINDOW)
+ACTIVE = ("queued", "running", "paused", *VERIFY_STATES)
 
 
 class Stopped(Exception):
@@ -42,6 +46,9 @@ def discover(net, url, check=lambda: None):
         site = choose(catalog)
     book = site.parse_book(catalog, page)
     book.update(id=digest(catalog)[:24], original=url, url=catalog, alias="")
+    end = site.catalogue_end(catalog, page)
+    if end:
+        book["catalogue_end"] = end
     items = {}
     urls = set()
     for current, soup in pages(site, net, (catalog, page), site.next_list, check, 500):
@@ -60,9 +67,11 @@ def discover(net, url, check=lambda: None):
 
 class Engine:
     # One worker owns all writes to the content store, including URL aliases.
-    def __init__(self, store, network=Network):
+    def __init__(self, store, network=Network, verifier=verify):
         self.s = store
         self.network = network
+        self.verifier = verifier
+        self.confirmations = {}
         self.lock = threading.RLock()
         self.pool = ThreadPoolExecutor(1)
         self.closing = False
@@ -90,37 +99,87 @@ class Engine:
 
     def control(self, job, action):
         with self.lock, self.s.db() as db:
+            row = db.execute("SELECT state FROM jobs WHERE id=?", (job,)).fetchone()
+            if action == "verified":
+                if not row or row["state"] != "verifying" or job not in self.confirmations:
+                    raise ValueError("验证窗口尚未打开或已关闭")
+                self.confirmations[job].set()
+                return
             state, allowed = {
                 "pause": ("paused", ("running", "queued")),
                 "resume": ("queued", ("paused", "failed")),
-                "cancel": ("cancelled", ACTIVE)
+                "cancel": ("cancelled", ACTIVE),
+                "verify": ("verification_queued", ("verification_required",)),
+                "defer_verification": ("verification_required", ("verification_queued", *VERIFY_WINDOW)),
             }[action]
-            row = db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
             if not row or row["state"] not in allowed:
                 raise ValueError("任务状态已变化")
-            db.execute("UPDATE jobs SET state=?,speed=0 WHERE id=?", (state, job))
+            db.execute("""UPDATE jobs SET state=?,speed=0,
+                       verification_url=CASE WHEN ?='cancelled' THEN NULL ELSE verification_url END
+                       WHERE id=?""", (state, state, job))
             db.commit()
-            if state == "queued":
-                self.pool.submit(self.run, job)
+            if state in ("queued", "verification_queued"):
+                self.pool.submit(self.run, job, state == "verification_queued")
 
-    def check(self, job):
-        if self.closing or self.s.one("SELECT state FROM jobs WHERE id=?", job)["state"] != "running":
+    def check(self, job, states=("running",)):
+        if self.closing or self.s.one("SELECT state FROM jobs WHERE id=?", job)["state"] not in states:
             raise Stopped()
 
-    def run(self, job):
+    def verify_job(self, job, net):
+        confirmation = threading.Event()
+        with self.lock:
+            self.confirmations[job] = confirmation
+        try:
+            def opened():
+                with self.s.db() as db:
+                    if not db.execute("""UPDATE jobs SET state='verifying',error=''
+                                       WHERE id=? AND state='verification_opening'""", (job,)).rowcount:
+                        raise Stopped()
+
+            url = self.s.one("SELECT verification_url FROM jobs WHERE id=?", job)["verification_url"]
+            if not url:
+                raise Stopped()
+            cookies = self.verifier(net, url, opened, confirmation.is_set, lambda: self.check(job, VERIFY_WINDOW))
+            self.check(job, VERIFY_WINDOW)
+            net.use_verification(url, cookies)
+            with self.s.db() as db:
+                if not db.execute("""UPDATE jobs SET state='running',error='',failed=0,done=0,
+                                   verification_url=NULL WHERE id=? AND state='verifying'""", (job,)).rowcount:
+                    raise Stopped()
+        finally:
+            with self.lock:
+                self.confirmations.pop(job, None)
+
+    def run(self, job, manual=False):
         with self.s.db() as db:
-            if not db.execute("""UPDATE jobs SET state='running',error='',failed=0,done=0,speed=0
-                               WHERE id=? AND state='queued'""", (job,)).rowcount:
+            if manual:
+                claimed = db.execute("""UPDATE jobs SET state='verification_opening'
+                                     WHERE id=? AND state='verification_queued'""", (job,))
+            else:
+                claimed = db.execute("""UPDATE jobs SET state='running',error='',failed=0,done=0,speed=0
+                                     WHERE id=? AND state='queued'""", (job,))
+            if not claimed.rowcount:
                 return
         net = None
         try:
             net = self.network()
+            if manual:
+                self.verify_job(job, net)
             self.download(job, net)
+        except HumanVerification as exc:
+            self.s.execute("""UPDATE jobs SET state='verification_required',verification_url=?,error=?,speed=0
+                           WHERE id=? AND state='running'""", normal(exc.url), str(exc), job)
+        except VerificationInterrupted as exc:
+            self.s.execute("""UPDATE jobs SET state='verification_required',error=?,speed=0
+                           WHERE id=? AND state IN ('verification_opening','verifying')""", str(exc), job)
         except Stopped:
             self.s.execute("UPDATE jobs SET state='queued' WHERE id=? AND state='running'", job)
+            self.s.execute("""UPDATE jobs SET state='verification_required',error='验证窗口已关闭，请重新打开。'
+                           WHERE id=? AND state IN ('verification_opening','verifying')""", job)
         except Exception as exc:
             log.exception("任务 %s 失败", job)
-            self.s.execute("UPDATE jobs SET state='failed',error=?,speed=0 WHERE id=? AND state='running'",
+            self.s.execute("""UPDATE jobs SET state='failed',error=?,speed=0,verification_url=NULL
+                           WHERE id=? AND state IN ('running','verification_opening','verifying')""",
                            str(exc)[:800], job)
         finally:
             if net:
@@ -130,6 +189,7 @@ class Engine:
         row = self.s.one("SELECT * FROM jobs WHERE id=?", job)
         check = lambda: self.check(job)
         site, book, chapters = discover(net, row["url"], check)
+        end = book.pop("catalogue_end", None)
         bid = book["id"]
         self.s.execute("UPDATE jobs SET book=?,title=?,total=? WHERE id=?",
                        bid, book["title"], len(chapters), job)
@@ -145,8 +205,10 @@ class Engine:
         seen = set()
         ready = []
         duplicates = []
-        for ch in chapters:
+        chapter_urls = {ch["url"] for ch in chapters} if end else None
+        for pos, ch in enumerate(chapters):
             check()
+            extend = end and pos == len(chapters) - 1 and ch["url"] != end
             item = index.get(ch["id"]) or index.get(ch["url"])
             if item and (not row["fresh"] or item["task"] == job):
                 try:
@@ -154,14 +216,28 @@ class Engine:
                     ch["sha"] = item["sha"]
                 except (OSError, ValueError):
                     pass
-            if "sha" not in ch:
+            if "sha" not in ch or extend or not ch["title"]:
                 try:
                     first = site.page(net, ch["url"])
-                    text = "\n".join(site.parse_chapter(p) for _, p in
-                                     pages(site, net, first, site.next_body, check, 80))
-                    ch["sha"] = self.s.stage(bid, ch, text, job)
-                    size += len(text.encode())
-                except Stopped:
+                    ch["title"] = ch["title"] or site.chapter_title(first[1])
+                    text = []
+                    for address, part in pages(site, net, first, site.next_body, check, 80):
+                        if "sha" not in ch:
+                            text.append(site.parse_chapter(part))
+                    if extend:
+                        following = site.following_chapter(address, part)
+                        if not following or following in chapter_urls or len(chapters) >= 10000:
+                            raise ValueError("在到达站点末章前无法继续目录，已保留旧版")
+                    if "sha" not in ch:
+                        body = "\n".join(text)
+                        ch["sha"] = self.s.stage(bid, ch, body, job)
+                        size += len(body.encode())
+                    if extend:
+                        # Some directories only expose the first page in HTML.
+                        chapter_urls.add(following)
+                        chapters.append(dict(id=digest(following)[:24], url=following, title=""))
+                        self.s.execute("UPDATE jobs SET total=? WHERE id=?", len(chapters), job)
+                except (Stopped, HumanVerification):
                     raise
                 except Exception as exc:
                     errors.append(f'{ch["title"]}：{exc}')

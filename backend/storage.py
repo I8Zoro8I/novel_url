@@ -31,6 +31,9 @@ class Store:
                     db.executescript("BEGIN;\n" + file.read_text("utf8") +
                                      f"\nPRAGMA user_version={version};\nCOMMIT;")
             db.execute("UPDATE jobs SET state='queued' WHERE state='running'")
+            db.execute("""UPDATE jobs SET state='verification_required',speed=0,
+                       error='验证窗口已关闭，请重新打开。'
+                       WHERE state IN ('verification_queued','verification_opening','verifying')""")
             for name in ("token", "library"):
                 db.execute("INSERT OR IGNORE INTO config VALUES(?,?)", (name, secrets.token_urlsafe(18)))
             self.config = dict(db.execute("SELECT * FROM config"))

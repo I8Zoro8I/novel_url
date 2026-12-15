@@ -1,6 +1,6 @@
 # 增加网站解析器
 
-先确认页面公开、站点允许抓取且自己有权保存内容。在浏览器用开发者工具查看目录、第一章、中间任一章、末章和多页目录。区分原始 HTML 与浏览器脚本生成的最终 DOM。遇到登录、验证码、付费或访问限制请停止。
+先确认页面公开、站点允许抓取且自己有权保存内容。在浏览器用开发者工具查看目录、第一章、中间任一章、末章和多页目录。区分原始 HTML 与浏览器脚本生成的最终 DOM。验证码由用户在临时窗口中处理；遇到登录、付费或明确拒绝时停止。
 
 ## 在设置里管理规则
 
@@ -35,6 +35,8 @@ host 为不含协议、端口和路径的精确域名，每域名一条。其余
 | catalogue(url, soup) | 返回所属书籍的规范目录链接，目录页返回自身 |
 | parse_book(url, soup) | title、author、summary、cover、site 字典 |
 | parse_chapter_list(url, soup) | 按阅读顺序生成 id、title、url |
+| catalogue_end(url, soup) | 可选。初始 HTML 未列全时，给出站点标注的末章链接 |
+| following_chapter(url, soup) | 可选。从章内最后一页提取公开的下一章链接 |
 | chapter_id(node, url) | 首选稳定的站点 ID，否则用规范 URL |
 | parse_chapter(soup) | 单页正文纯文本，保留段落，异常抛 ValueError |
 | get_latest_chapter(chapters) | 返回末章标题 |

@@ -6,12 +6,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Depends, Header, HTTPException, APIRouter
+from fastapi import FastAPI, Depends, Header, HTTPException, APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .crawler.engine import Engine
+from .crawler.engine import ACTIVE, Engine
 from .crawler.registry import SITES, configure, rules_for
 from .storage import Store, now
 
@@ -88,7 +88,8 @@ def create(store: Store, engine=None, addresses=()):
     @api.put("/rules")
     def save_rules(body: list[dict[str, str]]):
         with engine.lock:
-            if store.one("SELECT 1 FROM jobs WHERE state IN ('queued','running')"):
+            if store.one("""SELECT 1 FROM jobs WHERE state IN
+                         ('queued','running','verification_queued','verification_opening','verifying')"""):
                 raise HTTPException(409, "请先暂停正在运行的任务")
             configure(body)
             store.execute("INSERT OR REPLACE INTO config VALUES('rules',?)", json.dumps(body))
@@ -121,8 +122,9 @@ def create(store: Store, engine=None, addresses=()):
         with engine.lock, store.db() as db:
             book = find(bid)
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("""SELECT id FROM jobs WHERE state IN ('running','paused','queued')
-                            AND (book=? OR url=?)""", (bid, book["url"])).fetchone():
+            active = ",".join("?" for _ in ACTIVE)
+            if db.execute(f"""SELECT 1 FROM jobs WHERE state IN ({active})
+                            AND (book=? OR url=?)""", (*ACTIVE, bid, book["url"])).fetchone():
                 raise HTTPException(409, "请先取消该书下载任务")
             db.execute("DELETE FROM books WHERE id=?", (bid,))
             db.execute("DELETE FROM cache WHERE book=?", (bid,))
@@ -147,14 +149,19 @@ def create(store: Store, engine=None, addresses=()):
 
     @api.get("/jobs")
     def jobs():
-        return store.rows("SELECT * FROM jobs ORDER BY id DESC LIMIT 200")
+        return store.rows("""SELECT id,url,book,title,state,fresh,done,total,failed,speed,error
+                          FROM jobs ORDER BY id DESC LIMIT 200""")
 
     @api.post("/jobs")
     def submit(body: Download):
         return {"id": engine.submit(body.url, body.fresh)}
 
     @api.post("/jobs/{jid}/{action}")
-    def control(jid: int, action: Literal["pause", "resume", "cancel"]):
+    def control(jid: int, action: Literal["pause", "resume", "cancel", "verify", "verified", "defer_verification"],
+                request: Request):
+        if action in ("verify", "verified", "defer_verification") and (
+                not request.client or request.client.host not in ("127.0.0.1", "::1")):
+            raise HTTPException(403, "请在运行拾卷的电脑上打开本机书库完成验证")
         engine.control(jid, action)
         return {"id": jid}
 

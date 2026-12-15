@@ -4,11 +4,14 @@ import os
 import socket
 import threading
 import webbrowser
+from functools import partial
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import uvicorn
 from backend.api import create
+from backend.crawler.engine import Engine
+from backend.crawler.network import Network
 from backend.storage import Store
 
 
@@ -18,6 +21,7 @@ def main():
     parser.add_argument("--data", default=os.getenv("NOVEL_DATA", Path(__file__).parent / "data"))
     parser.add_argument("--local", action="store_true")
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--system-proxy", action="store_true", help="下载使用 Windows 或环境中的代理设置")
     opt = parser.parse_args()
     root = Path(opt.data).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -44,7 +48,8 @@ def main():
     local = f"http://127.0.0.1:{opt.port}/"
     print("拾卷  |  PC", local, "\n手机地址", "  ".join(addr) or "本机模式",
           "\n连接码", store.config["token"], "\n请仅在可信局域网使用，按 Ctrl+C 停止。", flush=True)
-    app = create(store, addresses=addr)
+    engine = Engine(store, partial(Network, system_proxy=opt.system_proxy))
+    app = create(store, engine=engine, addresses=addr)
     if not opt.no_browser:
         threading.Timer(1.5, webbrowser.open, args=(local + "#" + store.config["token"],)).start()
     uvicorn.run(app, host="127.0.0.1" if opt.local else "0.0.0.0", port=opt.port,

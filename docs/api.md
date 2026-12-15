@@ -12,11 +12,11 @@
 | GET | /books/{id}/export/{fmt} | 下载 txt 或 html |
 | POST | /bodies | 提交 hashes 数组，最多 12 个已发布 SHA-256，返回哈希到正文的映射 |
 | GET / POST | /jobs | 获取近期任务，或以 url 和可选 fresh 布尔值创建任务，返回 id |
-| POST | /jobs/{id}/{action} | pause、resume、cancel。失败重试使用 resume |
+| POST | /jobs/{id}/{action} | pause、resume、cancel。失败重试使用 resume。本机另可用 verify、verified、defer_verification 管理人工验证 |
 | GET / PUT | /rules | 查看或替换自定义站点规则数组 |
 | POST | /sync | 合并阅读状态并返回 changes 和 cursor |
 
-任务包括 state、done、total、failed、speed（正文 UTF-8 字节/秒）、error。状态依次为 queued、running、complete。可转入 paused、failed、cancelled。新书在首次完整发布后出现在 /books。
+任务包括 state、done、total、failed、speed（正文 UTF-8 字节/秒）、error。状态依次为 queued、running、complete。可转入 paused、failed、cancelled。人工验证经过 verification_required、verification_queued、verification_opening、verifying，用户确认后回到 running。新书在首次完整发布后出现在 /books。
 
 ## 同步示例
 

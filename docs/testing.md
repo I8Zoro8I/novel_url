@@ -22,7 +22,15 @@ python -m unittest -v
 python -m tests.stress 3000
 ```
 
-一般测试依赖本地回环连接，不访问真实小说站点。可选渲染测试另装 playwright==1.56.0 与 Edge，并设置环境变量 TEST_RENDER 为 1。
+一般测试依赖本地回环连接，不访问真实小说站点。安装 playwright==1.56.0 与 Edge，并设置环境变量 TEST_RENDER 为 1，可额外测试渲染和人工验证窗口。验证用例只提交本地模拟表单，不访问真实验证码站点。
+
+来源站点复测可以一次传入多个自己有权访问的链接。脚本检查目录及首、中、末条目的正文，不写入书库。目录数按网站实际提供的条目统计，可能包含序言、分卷或附录。
+
+```powershell
+python -m tests.live_books https://www.gushiwen.cn/guwen/bookv_6dacadad4420.aspx https://www.gushiwen.cn/guwen/book_a09880163008.aspx https://www.guwendao.net/guwen/book_062f613e0366.aspx https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice/text/chapter-1 https://standardebooks.org/ebooks/robert-louis-stevenson/treasure-island
+```
+
+2026-12-14 在 Windows 上实测：以上五个入口均通过正文抽样。另用临时书库完整下载《搜神记》（20 卷）、《时间机器》（14 个目录条目）和《化身博士》（10 章），全部生成 TXT 和 HTML。`www.qidiy.com/book/109862/` 在同一环境中无法建立 HTTPS 连接，未能验证其目录和正文结构。
 
 Chrome 端到端测试需要 Node.js、可由 require 加载的 playwright 包和 Chrome。使用独立测试书库，至少一本书有两章。先运行 `python start.py --local --data data/test`，添加一本有权下载的书。设置 TEST_HOST 为 `http://127.0.0.1:8765`，TEST_TOKEN 为窗口连接码，再运行 `node tests/browser.cjs`。该用例会写入阅读记录和书签。
 

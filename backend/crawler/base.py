@@ -1,6 +1,7 @@
 import re
 from urllib.parse import urlsplit, urljoin
 
+from .challenge import check_access
 from .network import normal
 
 
@@ -9,41 +10,60 @@ def value(soup, selector, attr="content"):
     return (node.get(attr) or node.get_text(" ", strip=True)).strip() if node else ""
 
 
+def link_url(node, base):
+    href = (node.get("href") or "").strip()
+    if href and not href.startswith("#"):
+        try:
+            return normal(href, base)
+        except ValueError:
+            return None
+
+
 class Adapter:
     name = "通用静态目录"
     hosts = ()
     render_selector = None
-    links = "#list dd a, .listmain dd a, .chapter-list a, #chapters a, .chapters a, [data-chapter]"
-    content = "#content, #chaptercontent, .chapter-content, .read-content, article"
+    links = ("#list dd a, .listmain dd a, .chapter-list a, #chapter-list a, "
+             "#chapterlist a, #chapterList a, #chapters a, .chapters a, [data-chapter]")
+    content = "#content, #chaptercontent, #chapter-content, .chapter-content, .read-content, article"
     author = 'meta[property="og:novel:author"], meta[name="author"], .author, #info p'
     title = 'meta[property="og:novel:book_name"], h1, title'
     summary = 'meta[name="description"], #intro, .summary'
     cover = 'meta[property="og:image"], #fmimg img, .cover img'
-    next_list = 'a[rel="next"], a.next-page'
+    next_list = 'a[rel~="next"], a.next-page'
     next_body = "a.next-part"
-    back = 'a[rel="index"], a.catalog'
+    back = 'a[rel~="index"], a.catalog'
     remove = 'script, style, noscript, iframe, .ads, .advert, .ad, .navigation, button, nav, [hidden]'
 
     def identify(self, url):
         return not self.hosts or urlsplit(url).hostname in self.hosts
 
     def page(self, network, url):
+        entry = urlsplit(url)
         url, soup = network.page(url)
-        if (soup.select_one('input[type="password"], #captcha, .paywall') or
-                re.search("验证码|登录后阅读|付费阅读|Just a moment|Access Denied", value(soup, "title"), re.I)):
-            raise ValueError("遇到访问限制，已停止")
+        target = urlsplit(url)
+        # Same-origin CAPTCHA redirects can contain short-lived challenge parameters.
+        verification_url = entry.geturl() if (entry.scheme, entry.netloc) == (target.scheme, target.netloc) else url
+        check_access(verification_url, soup)
         if self.render_selector:
             from .render import render
             soup = render(network, url, soup, self.render_selector)
+            check_access(url, soup)
         return url, soup
 
     def catalogue(self, url, soup):
-        if soup.select_one(self.links):
+        if any(address != url for _, address, _ in self.chapter_links(url, soup)):
             return url
-        node = soup.select_one(self.back) or next((a for a in soup.select("a[href]")
-            if re.fullmatch(r"(返回|章节|全部|回到)?(目录|目錄|书页)", a.get_text(strip=True))), None)
-        if node:
-            return normal(node["href"], url)
+        for node in soup.select(self.back):
+            address = link_url(node, url)
+            if address and address != url:
+                return address
+        for node in soup.select("a[href]"):
+            label = re.sub(r"\s+", "", node.get_text())
+            if re.fullmatch(r"(?:返回|回到|回)?(?:全部|章节|章節)?(?:目录|目錄|书页|書頁)|全部(?:章节|章節)", label):
+                address = link_url(node, url)
+                if address and address != url:
+                    return address
         raise ValueError("未找到目录，请提供目录网址或添加站点规则")
 
     def parse_book(self, url, soup):
@@ -61,14 +81,28 @@ class Adapter:
     def chapter_id(self, node, url):
         return node.get("data-id") or url
 
-    def parse_chapter_list(self, url, soup):
+    def chapter_links(self, url, soup):
         for node in soup.select(self.links):
             title = node.get_text(" ", strip=True)
-            href = node.get("href") or ""
-            if not title or not href or href.startswith(("#", "javascript:", "mailto:")):
-                continue
-            address = normal(href, url)
+            address = link_url(node, url)
+            if title and address and address != url:
+                yield node, address, title
+
+    def parse_chapter_list(self, url, soup):
+        for node, address, title in self.chapter_links(url, soup):
             yield dict(id=self.chapter_id(node, address), url=address, title=title)
+
+    def catalogue_end(self, url, soup):
+        return None
+
+    def following_chapter(self, url, soup):
+        return None
+
+    def chapter_title(self, soup):
+        title = value(soup, "h1")
+        if not title:
+            raise ValueError("未找到下一章标题")
+        return title
 
     def parse_chapter(self, soup):
         node = soup.select_one(self.content)

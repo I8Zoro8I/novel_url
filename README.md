@@ -23,8 +23,8 @@ python start.py
 
 ## 功能范围
 
-- 已适配古文岛古籍页，可用 [三国演义目录](https://www.gushiwen.cn/guwen/book_7c943e528bd4.aspx) 或 [第一回](https://www.gushiwen.cn/guwen/bookv_6dacadad4420.aspx) 测试。通用规则尝试匹配常见静态目录、正文和翻页链接。站点结构变化时可能需要单独适配。
-- 不尝试绕过登录、验证码、付费或其他访问限制。请只保存有权下载的内容。网页规则与站点可用性会变化。
+- 已适配古文岛目录及章节页，也支持 Standard Ebooks 的书籍介绍页、目录页及章节页。可用 [三国演义目录](https://www.gushiwen.cn/guwen/book_7c943e528bd4.aspx)、[第一回](https://www.gushiwen.cn/guwen/bookv_6dacadad4420.aspx) 或 [Standard Ebooks 的《金银岛》](https://standardebooks.org/ebooks/robert-louis-stevenson/treasure-island) 测试。其他站点尝试使用通用静态规则，站点结构不同或变化时可能需要单独适配。
+- 遇到可识别的人机验证时，任务会等待用户在本机打开 Edge 窗口验证，完成后续传。需要可选 Playwright 组件。不代解验证码，也不绕过登录、付费、robots.txt 或其他明确访问限制。
 - 阅读器将同一份已校验正文显示为纯文本或 HTML 段落，支持目录、跳转、日夜模式、字体、行距和书签。PC 可用左右方向键切章。暂不导入外部 TXT/HTML 文件。
 - 下载器分章续传，失败时保留上一完整版本。增量更新不会强制检查已下载正文是否被作者修改，需要时在「管理」中使用「重新下载」。
 - 手机需先从 PC 取得书籍，关闭 PC 后可读本地副本。手机删除副本不会删除 PC 书籍。连接码为书库共享密钥，尚未提供逐台设备授权或吊销功能。

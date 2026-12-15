@@ -8,6 +8,8 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from bs4 import BeautifulSoup
 
+from .challenge import HumanVerification, check_access
+
 AGENT = "NovelURL/1.0 (+https://github.com/I8Zoro8I/novel_url)"
 
 
@@ -18,7 +20,10 @@ def normal(url, base=""):
         raise ValueError("请输入公开的 HTTP(S) 目录或章节网址")
     q = urlencode([(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True)
                    if not k.lower().startswith("utm_")])
-    return str(httpx.URL(urlunsplit((u.scheme, u.netloc.lower(), u.path or "/", q, ""))))
+    try:
+        return str(httpx.URL(urlunsplit((u.scheme, u.netloc.lower(), u.path or "/", q, ""))))
+    except httpx.InvalidURL as exc:
+        raise ValueError("请输入公开的 HTTP(S) 目录或章节网址") from exc
 
 
 def check_public(url):
@@ -28,22 +33,44 @@ def check_public(url):
             raise ValueError("不允许访问本地或保留地址")
 
 
+class NetworkError(ValueError):
+    pass
+
+
 class Network:
-    def __init__(self):
-        self.client = httpx.Client(timeout=20, headers={"User-Agent": AGENT}, trust_env=False)
+    def __init__(self, *, system_proxy=False):
+        self.system_proxy = system_proxy
+        self.client = self.make_client()
+        self.verified_clients = {}
         self.rules = {}
         self.last = 0
 
+    def make_client(self, cookies=None):
+        return httpx.Client(timeout=20, headers={"User-Agent": AGENT},
+                            trust_env=self.system_proxy, cookies=cookies)
+
     def close(self):
         self.client.close()
+        for client in self.verified_clients.values():
+            client.close()
+        self.verified_clients.clear()
+
+    def use_verification(self, url, cookies):
+        target = httpx.URL(url)
+        key = target.scheme, target.netloc
+        if key in self.verified_clients:
+            self.verified_clients[key].close()
+        self.verified_clients[key] = self.make_client(cookies)
 
     def request(self, url, delay):
+        target = httpx.URL(url)
+        client = self.verified_clients.get((target.scheme, target.netloc), self.client)
         for attempt in range(3):
             check_public(url)
             time.sleep(max(0, self.last + delay - time.monotonic()))
             self.last = time.monotonic()
             try:
-                with self.client.stream("GET", url) as res:
+                with client.stream("GET", target) as res:
                     if res.status_code in (502, 503, 504) and attempt < 2:
                         time.sleep(2 ** attempt)
                         continue
@@ -58,21 +85,61 @@ class Network:
                     raise
                 time.sleep(2 ** attempt)
 
-    def fetch(self, url):
+    def get(self, url, delay, purpose):
+        target = urlsplit(url)
+        context = f"{purpose}失败（{target.hostname}）"
+        try:
+            return self.request(url, delay)
+        except socket.gaierror as exc:
+            raise NetworkError(f"{context}：域名解析失败，请检查网址或 DNS。") from exc
+        except httpx.TimeoutException as exc:
+            raise NetworkError(f"{context}：请求超时，请稍后重试。") from exc
+        except httpx.ConnectError as exc:
+            scheme = target.scheme.upper()
+            detail = "连接被重置" if "10054" in str(exc) else "无法建立连接"
+            raise NetworkError(
+                f"{context}：{scheme} {detail}。请在同一台电脑打开原链接确认站点可访问。"
+            ) from exc
+        except httpx.TransportError as exc:
+            raise NetworkError(f"{context}：网络传输中断，请稍后重试。") from exc
+
+    def robots(self, url):
         for _ in range(6):
             url = normal(url)
-            base = urljoin(url, "/robots.txt")
-            if base not in self.rules:
-                res, raw = self.request(base, 1)
-                if res.status_code not in (404, 410):
-                    res.raise_for_status()
-                rule = RobotFileParser()
-                rule.parse(raw.decode("utf8", "ignore").splitlines() if res.is_success else [])
-                self.rules[base] = rule
-            rule = self.rules[base]
-            if not rule.can_fetch(AGENT, url):
-                raise ValueError("网站 robots.txt 禁止访问")
-            res, raw = self.request(url, max(1, rule.crawl_delay(AGENT) or 0))
+            res, raw = self.get(url, 1, "读取 robots.txt")
+            if res.is_redirect and "location" in res.headers:
+                url = urljoin(url, res.headers["location"])
+                continue
+            if res.headers.get("cf-mitigated", "").lower() == "challenge" and res.status_code in (403, 503):
+                raise HumanVerification(url)
+            if res.status_code not in (404, 410):
+                res.raise_for_status()
+            rule = RobotFileParser()
+            rule.parse(raw.decode("utf8", "ignore").splitlines() if res.is_success else [])
+            return rule
+        raise ValueError("robots.txt 重定向次数过多")
+
+    def allowed_delay(self, url):
+        base = urljoin(url, "/robots.txt")
+        if base not in self.rules:
+            try:
+                self.rules[base] = self.robots(base)
+            except HumanVerification as exc:
+                if httpx.URL(exc.url).netloc != httpx.URL(url).netloc or urlsplit(exc.url).scheme != urlsplit(url).scheme:
+                    raise ValueError("来源站点的 robots.txt 无法读取，已停止。") from exc
+                raise HumanVerification(url) from exc
+        rule = self.rules[base]
+        if not rule.can_fetch(AGENT, url):
+            raise ValueError("网站 robots.txt 禁止访问")
+        return max(1, rule.crawl_delay(AGENT) or 0)
+
+    def fetch(self, url, *, html=False):
+        for _ in range(6):
+            url = normal(url)
+            res, raw = self.get(url, self.allowed_delay(url), "打开页面")
+            challenge = res.headers.get("cf-mitigated", "").lower() == "challenge"
+            if html and (res.status_code in (403, 503) or res.is_success and challenge):
+                check_access(url, BeautifulSoup(raw, "html.parser"), challenge)
             if res.is_redirect and "location" in res.headers:
                 url = urljoin(url, res.headers["location"])
                 continue
@@ -81,7 +148,7 @@ class Network:
         raise ValueError("重定向次数过多")
 
     def page(self, url):
-        url, raw, encoding = self.fetch(url)
+        url, raw, encoding = self.fetch(url, html=True)
         match = re.search(rb'charset\s*=\s*["\x27]?([\w-]+)', raw[:4096], re.I)
         enc = match[1].decode() if match else encoding or "utf-8"
         if enc.lower() in ("gb2312", "gbk"):
