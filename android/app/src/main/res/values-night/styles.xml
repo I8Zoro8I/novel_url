@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动窗口在系统深色模式下使用深色底。 -->
+    <style name="ReaderTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#111a16</item>
+        <item name="android:statusBarColor">#111a16</item>
+        <item name="android:navigationBarColor">#111a16</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

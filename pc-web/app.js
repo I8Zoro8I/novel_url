@@ -148,7 +148,7 @@ function settings() {
 async function editRules() {
   const rows = await request('/rules')
   dialog('自定义解析器',`<form id="rules"><p>每个域名一条规则，保存后优先使用。请输入 JSON 数组，删除规则可移除对应条目。</p>
-    <textarea name="rules" rows="12" style="width:100%" required>${esc(JSON.stringify(rows,null,2))}</textarea>
+    <textarea name="rules" rows="12" required>${esc(JSON.stringify(rows,null,2))}</textarea>
     <p><small>例如 [{"host":"books.example","links":".list a","content":"article"}]</small></p>
     <button class="primary">校验并保存</button><p id="ruleError" class="danger"></p></form>`)
 }
@@ -193,6 +193,12 @@ async function action(a,id) {
   switch(a) {
     case 'go': return go(id)
     case 'close': return $('popup').close()
+    case 'theme': {
+      const choices = [['system','跟随系统'],['light','浅色'],['dark','深色']]
+      return dialog('外观', '<div class="actions themeChoices">' + choices.map(([mode,label]) =>
+        `<button type="button" data-act="setTheme" data-id="${mode}" aria-pressed="${mode === appearance.mode}">${label}</button>`).join('') + '</div>')
+    }
+    case 'setTheme': appearance.set(id); return $('popup').close()
     case 'filter': tab=id; return shelf()
     case 'add': return add()
     case 'sample': $('add').elements.url.value='https://www.gushiwen.cn/guwen/book_7c943e528bd4.aspx'; return

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 启动窗口的底色与网页纸色一致。 -->
+    <style name="ReaderTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#faf9f5</item>
+        <item name="android:statusBarColor">#faf9f5</item>
+        <item name="android:navigationBarColor">#faf9f5</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

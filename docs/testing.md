@@ -35,3 +35,9 @@ python -m tests.live_books https://www.gushiwen.cn/guwen/bookv_6dacadad4420.aspx
 Chrome 端到端测试需要 Node.js、可由 require 加载的 playwright 包和 Chrome。使用独立测试书库，至少一本书有两章。先运行 `python start.py --local --data data/test`，添加一本有权下载的书。设置 TEST_HOST 为 `http://127.0.0.1:8765`，TEST_TOKEN 为窗口连接码，再运行 `node tests/browser.cjs`。该用例会写入阅读记录和书签。
 
 Android 回归时先下载整本，完全停止 PC 服务并强行停止 App，再打开离线书籍、翻页、加书签。重启 PC 服务并保持 App 前台约 20 秒，查看 PC 阅读进度和书签。测试停服和恢复时确保服务使用同一 data 目录。
+
+## 外观和安全区复测
+
+- 在 Android 10 和 Android 15 或更新版本上，分别使用刘海、居中挖孔或侧边挖孔设备（或模拟器）。在书架和阅读器中旋转屏幕，检查系统栏可见，页面没有与状态栏或开孔重叠。切换手势导航和三键导航；在同步设置输入连接地址时，确认键盘出现后表单仍可滚动。
+- 在 Android 和 PC 点顶部的「外观设置」。选择「跟随系统」后来回切换系统配色，确认当前页面立即更新。分别手动选择深色和浅色后，刷新浏览器或冷启动 App，检查偏好恢复和首次显示；Android 还需检查启动画面、系统栏图标和删除确认弹窗。
+- 在两种配色下检查书架、详情和阅读器。PC 另检查下载进度、任务错误提示、添加小说及规则编辑弹窗；Android 另检查 PC 书库、连接表单，以及进入和退出手动全屏阅读后的安全区。

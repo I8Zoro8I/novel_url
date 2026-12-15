@@ -22,7 +22,7 @@ $manifest=(Get-Content "$src/AndroidManifest.xml" -Raw -Encoding UTF8).Replace('
 [IO.File]::WriteAllText("$out/AndroidManifest.xml",$manifest,[Text.UTF8Encoding]::new($false))
 & "$Tools/aapt2.exe" compile --dir "$src/res" -o "$out/res.zip"
 Check-Result
-& "$Tools/aapt2.exe" link -o "$out/app.apk" -I $jar --manifest "$out/AndroidManifest.xml" -A $assets --min-sdk-version 29 --target-sdk-version 35 --version-code 1 --version-name 1.0 "$out/res.zip"
+& "$Tools/aapt2.exe" link -o "$out/app.apk" -I $jar --manifest "$out/AndroidManifest.xml" -A $assets --min-sdk-version 29 --target-sdk-version 35 --version-code 2 --version-name 1.1.1 "$out/res.zip"
 Check-Result
 javac -encoding UTF-8 --release 8 -classpath $jar -d "$out/classes" "$src/java/cn/shijuan/reader/MainActivity.java"
 Check-Result
