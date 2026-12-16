@@ -1,5 +1,8 @@
 import tempfile
 import unittest
+import zipfile
+import subprocess
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -33,6 +36,40 @@ class API(unittest.TestCase):
         self.assertEqual(digest(self.c.post("/api/bodies", json={"hashes": [sha]}).json()[sha]), sha)
         for ext in ["txt", "html"]:
             self.assertIn("正文1", self.c.get(path + "/export/" + ext).content.decode("utf8"))
+        response = self.c.get(path + "/export/js?group=2")
+        self.assertEqual(response.status_code, 200)
+        archive = Path(tempfile.mktemp(suffix=".zip"))
+        archive.write_bytes(response.content)
+        self.addCleanup(archive.unlink, missing_ok=True)
+        with zipfile.ZipFile(archive) as zipped:
+            names = sorted(zipped.namelist())
+            self.assertEqual(len(names), 2)
+            self.assertTrue(all(name.endswith(".js") for name in names))
+            for name in names:
+                source = zipped.read(name).decode("utf8")
+                source_file = Path(tempfile.mktemp(suffix=".js"))
+                source_file.write_text(source, encoding="utf-8")
+                self.addCleanup(source_file.unlink, missing_ok=True)
+                self.assertEqual(subprocess.run(["node", "--check", str(source_file)],
+                                                text=True, capture_output=True).returncode, 0)
+                lines = source.splitlines()
+                blocks = []
+                cursor = 0
+                while cursor < len(lines):
+                    self.assertTrue(lines[cursor].startswith("//"))
+                    comments = []
+                    while cursor < len(lines) and lines[cursor].startswith("//"):
+                        comments.append(lines[cursor][2:])
+                        cursor += 1
+                    self.assertLessEqual(len(comments), 2)
+                    start = cursor
+                    while cursor < len(lines) and not lines[cursor].startswith("//"):
+                        cursor += 1
+                    blocks.append(("\n".join(comments), "\n".join(lines[start:cursor]).strip()))
+                self.assertTrue(blocks)
+                for text, code in blocks:
+                    self.assertGreater(sum(not char.isspace() for char in code),
+                                       sum(not char.isspace() for char in text))
         self.assertEqual(self.c.patch(path, json={"alias": "新", "category": "文"}).json()["alias"], "新")
         self.assertEqual(self.c.delete(path).status_code, 200)
         self.assertFalse(self.c.get("/api/books").json())

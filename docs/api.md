@@ -9,14 +9,14 @@
 | GET | /books/{id} | 加入 description（summary）、source_url（url）、导出路径 path 和有序 chapters，每章含 id、title、url、index（从 0 起）、sha。正文通过 /bodies 获取 |
 | PATCH | /books/{id} | 提交 alias 与 category 两个字符串 |
 | DELETE | /books/{id} | 删除 PC 书籍 |
-| GET | /books/{id}/export/{fmt} | 下载 txt 或 html |
+| GET | /books/{id}/export/{fmt} | 下载 txt 或 html。`fmt=txt` 或 `fmt=js` 时可附加 `?group=N` 生成按 N 章分组的 ZIP，JS 文件为注释与 JavaScript 代码交替结构 |
 | POST | /bodies | 提交 hashes 数组，最多 12 个已发布 SHA-256，返回哈希到正文的映射 |
 | GET / POST | /jobs | 获取近期任务，或以 url 和可选 fresh 布尔值创建任务，返回 id |
 | POST | /jobs/{id}/{action} | pause、resume、cancel。失败重试使用 resume。本机另可用 verify、verified、defer_verification 管理人工验证 |
 | GET / PUT | /rules | 查看或替换自定义站点规则数组 |
 | POST | /sync | 合并阅读状态并返回 changes 和 cursor |
 
-任务包括 state、done、total、failed、speed（正文 UTF-8 字节/秒）、error。1.1.5 对外状态改为 `pending`、`analyzing`、`downloading`、`completed`，另有 `paused`、`resuming`、`failed`、`cancelled`。动态目录的 total 可能增长。新书在首次完整发布后出现在 /books。
+任务包括 state、done、total、failed、speed（正文 UTF-8 字节/秒）、error。1.1.6 对外状态改为 `pending`、`analyzing`、`downloading`、`completed`，另有 `paused`、`resuming`、`failed`、`cancelled`。动态目录的 total 可能增长。新书在首次完整发布后出现在 /books。
 
 人工验证统一为 `waiting_verification`，`verification_phase` 细分为 verification_required、verification_queued、verification_opening、verifying。仅本机可发出 `verify` 打开窗口、`verified` 确认、`defer_verification` 稍后处理。验证未通过时保留当前窗口，成功后进入 `resuming`。API 不返回内部验证地址或会话。
 

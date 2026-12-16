@@ -92,7 +92,7 @@ async function detail(id) {
     (mobile ? btn('同步到手机','download',id) : btn('增量更新','update',id) + btn('管理','manage'))) +
     `<div class="panel"><b>${esc(b.author||'佚名')}</b> · ${esc(b.site)} · ${b.total} 章 · ${esc(date(b.updated))}
     <p>${esc(b.summary)}</p><div class="actions">${mobile ? btn('移除本地副本','remove',id,'danger') :
-      btn('导出 TXT','export','txt') + btn('导出 HTML','export','html')}</div></div>
+      btn('导出 TXT / JS','exportOptions','', 'primary') + btn('导出 HTML','export','html')}</div></div>
     <div class="row"><h2>章节目录</h2><input id="find" type="search" placeholder="查找章节"></div><div id="chapters"></div>`
   chapterList('')
   $('find').oninput = e => chapterList(e.target.value)
@@ -112,6 +112,22 @@ function add() {
   dialog('添加小说', `<form id="add"><label>小说网址<input name="url" type="url" placeholder="https://" required autofocus></label>
     <p>请仅下载允许个人保存的公开作品。</p>
     ${btn('填入《三国演义》示例','sample','','link')} <button class="primary">开始下载</button></form>`)
+}
+function exportOptions() {
+  if (mobile) return toast('请在电脑端导出小说文件')
+  const total = current.chapters.length
+  dialog('分组导出', `<form id="export"><label>导出格式
+      <select name="format" data-export-field="format"><option value="txt">TXT</option><option value="js">JS</option></select>
+    </label><label>每个文件包含章节数
+      <input name="group" data-export-field="group" type="number" min="1" step="1" value="5" required>
+    </label><p>预计生成文件数量：<b id="exportCount">${Math.ceil(total / 5)}</b></p>
+    <p id="exportStatus" class="hint">导出会生成 ZIP 文件，原书库内容不会改变。</p>
+    <button class="primary">开始导出</button></form>`)
+  const updateCount = () => {
+    const value = Number($('export').elements.group.value)
+    $('exportCount').textContent = Number.isInteger(value) && value > 0 ? Math.ceil(total / value) : '—'
+  }
+  $('export').elements.group.oninput = updateCount
 }
 const prompted = new Set()
 async function jobs() {
@@ -171,6 +187,24 @@ async function submit(form) {
   } else if (form.id==='add') {
     await request('/jobs',data)
     await go('jobs')
+  } else if (form.id==='export') {
+    const status = $('exportStatus')
+    const group = Number(data.group)
+    if (!Number.isInteger(group) || group < 1) throw Error('每个文件的章节数必须是正整数')
+    status.textContent = '正在生成导出文件…'
+    try {
+      const blob = await request('/books/'+current.id+'/export/'+data.format+'?group='+group,null,'GET',true)
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = nameOf(current)+'-'+data.format+'-'+group+'.zip'
+      link.click()
+      setTimeout(()=>URL.revokeObjectURL(link.href),10000)
+      $('popup').close()
+      toast('导出完成')
+    } catch (err) {
+      status.textContent = '导出失败：' + err.message
+      throw err
+    }
   } else if (form.id==='edit') {
     await request('/books/'+current.id,data,'PATCH')
     $('popup').close()
@@ -210,6 +244,7 @@ async function action(a,id) {
     case 'add': return add()
     case 'sample': $('add').elements.url.value='https://www.gushiwen.cn/guwen/book_7c943e528bd4.aspx'; return
     case 'detail': return detail(id)
+    case 'exportOptions': return exportOptions()
     case 'rules': return editRules()
     case 'manage': return manage()
     case 'read': current=await loadBook(id); return read()

@@ -6,13 +6,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Depends, Header, HTTPException, APIRouter, Request
+from fastapi import FastAPI, Depends, Header, HTTPException, APIRouter, Request, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .crawler.engine import ACTIVE, VERIFY_STATES, Engine
 from .crawler.registry import SITES, configure, rules_for
+from .export import grouped_export
 from .storage import Store, now
 
 
@@ -56,7 +57,7 @@ def create(store: Store, engine=None, addresses=(), downloads=()):
         finally:
             engine.close()
 
-    app = FastAPI(title="拾卷", version="1.1.5", lifespan=lifespan, redoc_url=None)
+    app = FastAPI(title="拾卷", version="1.1.6", lifespan=lifespan, redoc_url=None)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
@@ -139,8 +140,16 @@ def create(store: Store, engine=None, addresses=(), downloads=()):
         return {"deleted": bid}
 
     @api.get("/books/{bid}/export/{fmt}")
-    def export(bid: str, fmt: Literal["txt", "html"]):
+    def export(bid: str, fmt: Literal["txt", "html", "js"],
+               group: int | None = Query(None, ge=1, le=10000)):
         row = find(bid)
+        if fmt == "js" or group is not None:
+            if fmt not in ("txt", "js") or group is None:
+                raise HTTPException(400, "分组导出只支持 TXT 或 JS，并需要章节数")
+            chapters = store.rows(
+                "SELECT id,title,url,sha,pos FROM chapters WHERE book=? ORDER BY pos", bid)
+            path = grouped_export(store, row, chapters, fmt, group)
+            return FileResponse(path, filename=path.name)
         path = store.root / "exports" / row["version"] / ("book." + fmt)
         return FileResponse(path, filename=(row["alias"] or row["title"]) + "." + fmt)
 
