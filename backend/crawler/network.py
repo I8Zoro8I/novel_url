@@ -63,21 +63,22 @@ class Network:
             self.last = time.monotonic()
             try:
                 if self.browser and self.browser.matches(url):
-                    return self.browser.request(url)
-                with self.client.stream("GET", target) as res:
-                    if res.status_code in (502, 503, 504) and attempt < 2:
-                        time.sleep(2 ** attempt)
-                        continue
-                    buf = bytearray()
-                    for chunk in res.iter_bytes(65536):
-                        buf.extend(chunk)
-                        if len(buf) > 8_000_000:
-                            raise ValueError("页面过大")
-                    return res, bytes(buf)
+                    res, raw = self.browser.request(url)
+                else:
+                    with self.client.stream("GET", target) as res:
+                        buf = bytearray()
+                        for chunk in res.iter_bytes(65536):
+                            buf.extend(chunk)
+                            if len(buf) > 8_000_000:
+                                raise ValueError("页面过大")
+                        raw = bytes(buf)
+                if (attempt == 2 or not res.is_server_error
+                        or res.headers.get("cf-mitigated", "").lower() == "challenge"):
+                    return res, raw
             except httpx.TransportError:
                 if attempt == 2:
                     raise
-                time.sleep(2 ** attempt)
+            time.sleep(2 ** attempt)
 
     def get(self, url, delay, purpose):
         target = urlsplit(url)

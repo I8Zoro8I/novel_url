@@ -100,6 +100,16 @@ class RanwenTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "未找到章内下一页"):
                     self.site.next_page(FIRST, soup, "chapter")
 
+    def test_next_chapter_label_can_point_to_same_chapter_page(self):
+        soup = BeautifulSoup("""
+            <h1>第一章 标题</h1>
+            <div id="txt"><p>第一章 标题(2/3)</p><p>第二段</p></div>
+            <a id="next" href="/book/153821/100001_3.html">下一章</a>
+        """, "html.parser")
+        self.assertEqual(self.site.next_page(
+            "https://m.1024txt.com/book/153821/100001_2.html", soup, "chapter"),
+            "https://m.1024txt.com/book/153821/100001_3.html")
+
     def test_one_character_tail_page(self):
         soup = BeautifulSoup("<h1>终章</h1><div id='txt'><p>终章(5/5)</p><p>。</p></div>", "html.parser")
         self.assertEqual(self.site.parse_chapter(soup), "。")

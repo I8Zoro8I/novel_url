@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 
@@ -49,6 +49,49 @@ class NetworkTests(unittest.TestCase):
             self.net.fetch("https://books.example/book/")
         self.assertEqual(self.calls, ["https://books.example/robots.txt"] +
                          ["https://books.example/book/"] * 3)
+
+    def test_temporary_http_500_is_retried(self):
+        responses = iter((
+            httpx.Response(404),
+            httpx.Response(500),
+            httpx.Response(500),
+            httpx.Response(200, content=b"book"),
+        ))
+
+        def flaky(req):
+            return next(responses)
+
+        self.transport(flaky)
+        self.assertEqual(self.net.fetch("https://books.example/book")[1], b"book")
+        self.assertEqual(self.calls, [
+            "https://books.example/robots.txt",
+            "https://books.example/book",
+            "https://books.example/book",
+            "https://books.example/book",
+        ])
+
+    def test_verified_browser_retries_temporary_http_500(self):
+        url = "https://books.example/book"
+        self.net.browser = Mock()
+        self.net.browser.request.side_effect = [
+            (httpx.Response(500), b""),
+            (httpx.Response(200), b"book"),
+        ]
+        self.assertEqual(self.net.request(url, 1)[1], b"book")
+        self.assertEqual(self.net.browser.request.call_count, 2)
+
+    def test_explicit_challenge_is_not_retried(self):
+        def challenge(req):
+            if req.url.path == "/robots.txt":
+                return httpx.Response(404)
+            return httpx.Response(503, headers={"cf-mitigated": "challenge"})
+
+        self.transport(challenge)
+        with self.assertRaises(HumanVerification):
+            self.net.fetch("https://books.example/book")
+        self.assertEqual(self.calls, [
+            "https://books.example/robots.txt", "https://books.example/book",
+        ])
 
     def test_redirected_robots_rules_are_cached_and_enforced(self):
         responses = {

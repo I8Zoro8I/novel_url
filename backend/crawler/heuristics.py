@@ -313,10 +313,19 @@ def plain_text(node):
 
 def next_page(soup, url, kind):
     ranked = []
+    current_path = urlsplit(url).path.rsplit("/", 1)[-1]
+    current_stem = re.sub(r"\.[^.]+$", "", current_path)
+    current_base = re.sub(r"_\d+$", "", current_stem)
     for anchor in soup.select("a[href]"):
         title = re.sub(r"\s+", "", anchor.get_text(" ", strip=True))
         address = _absolute(anchor.get("href", ""), url)
         if not address or address == url or not same_book(url, address):
+            continue
+        address_path = urlsplit(address).path.rsplit("/", 1)[-1]
+        address_stem = re.sub(r"\.[^.]+$", "", address_path)
+        same_chapter = re.sub(r"_\d+$", "", address_stem) == current_base
+        if kind == "chapter" and same_chapter and re.search(r"(?:下一章|next\s*chapter)", title, re.I):
+            ranked.append((9, address))
             continue
         rel = " ".join(anchor.get("rel", []))
         score = 4 if "next" in rel.lower().split() else 0
