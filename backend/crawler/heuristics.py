@@ -311,7 +311,30 @@ def plain_text(node):
     return "\n".join(line.strip() for line in content.get_text().splitlines() if line.strip())
 
 
+def numbered_catalogue_pager(soup, url):
+    folder = urlsplit(url).path.rpartition("/")[0]
+    for pager in soup.select(".pagination"):
+        current = pager.select_one('[aria-current="page"], .active')
+        label = current.get_text(strip=True) if current else ""
+        if not re.fullmatch(r"[1-9][0-9]{0,5}", label):
+            continue
+        number = int(label)
+        for anchor in pager.select("a[href]"):
+            if anchor.get_text(strip=True) != str(number + 1):
+                continue
+            address = _absolute(anchor["href"], url)
+            if (address and address != url and same_book(url, address)
+                    and urlsplit(address).path.rpartition("/")[0] == folder):
+                return number, address
+        return number, ""
+    return None
+
+
 def next_page(soup, url, kind):
+    if kind == "catalogue":
+        pager = numbered_catalogue_pager(soup, url)
+        if pager and pager[1]:
+            return pager[1]
     ranked = []
     current_path = urlsplit(url).path.rsplit("/", 1)[-1]
     current_stem = re.sub(r"\.[^.]+$", "", current_path)

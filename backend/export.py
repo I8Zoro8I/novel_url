@@ -31,7 +31,7 @@ def _code(fragment: str, variant: int) -> str:
   const lines = fragment.split("\\n");
   const records = lines.map((text, index) => ({{ index, text, empty: text.trim().length === 0, size: [...text].length }}));
   const nonEmpty = records.filter(record => !record.empty);
-  const total = records.reduce((sum, record) => sum + record.size, 0);
+  const total = records.reduce((sum, record) => sum + record.size, records.length - 1);
   if (total !== [...fragment].length || nonEmpty.length > records.length) throw new Error("line analysis failed");
   return {{ records, nonEmpty: nonEmpty.length, total }};
 }})();""",
@@ -142,12 +142,13 @@ def grouped_export(store, book: dict, chapters: list[dict], fmt: str, group: int
     title = _filename(book["alias"] or book["title"])
     target = grouped_dir / f"{fmt}-{group}"
     temporary = Path(tempfile.mkdtemp(prefix=f".{fmt}-{group}-", dir=grouped_dir))
-    files: list[Path] = []
+    files: list[str] = []
+    width = max(3, len(str(len(chapters))))
     try:
         for start in range(0, len(chapters), group):
             batch = chapters[start:start + group]
             end = start + len(batch)
-            path = temporary / f"{title}_{start + 1:03d}-{end:03d}.{fmt}"
+            path = temporary / f"{title}_{start + 1:0{width}d}-{end:0{width}d}.{fmt}"
             with path.open("w", encoding="utf-8-sig" if fmt == "txt" else "utf-8", newline="\n") as handle:
                 if fmt == "txt":
                     _write_txt(handle, book, batch, store)
@@ -155,7 +156,7 @@ def grouped_export(store, book: dict, chapters: list[dict], fmt: str, group: int
                     _write_js_file(handle, book, batch, store, start)
                 handle.flush()
                 os.fsync(handle.fileno())
-            files.append(path)
+            files.append(path.name)
 
         if target.exists():
             shutil.rmtree(target)
@@ -165,8 +166,8 @@ def grouped_export(store, book: dict, chapters: list[dict], fmt: str, group: int
             temp_path = Path(temp.name)
         try:
             with zipfile.ZipFile(temp_path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as zipped:
-                for path in sorted(target.iterdir()):
-                    zipped.write(path, path.name)
+                for name in files:
+                    zipped.write(target / name, name)
             os.replace(temp_path, archive)
         finally:
             temp_path.unlink(missing_ok=True)

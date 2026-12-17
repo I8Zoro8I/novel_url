@@ -218,6 +218,35 @@ class GenericParserTests(unittest.TestCase):
         """, "html.parser")
         self.assertEqual(site.next_page(BOOK, page, "chapter"), BASE + "/chapter/1-2")
 
+    def test_numbered_directory_entry_returns_to_first_page_and_visits_each_page(self):
+        root = BASE + "/books/42/"
+        second = root + "index_2.html"
+        third = root + "index_3.html"
+
+        class Numbered:
+            def page(self, url):
+                number = {root: 1, second: 2, third: 3}[url]
+                links = "".join(
+                    f'<li class="{"active" if i == number else ""}"><a href="{target}">{i}</a></li>'
+                    for i, target in enumerate((root, second, third), 1)
+                    if abs(i - number) <= 1
+                )
+                return url, BeautifulSoup(f"""
+                    <meta property="og:novel:read_url" content="{root}">
+                    <meta property="og:novel:latest_chapter_url" content="{root}read-6.html">
+                    <h1>星河</h1>
+                    <ul class="chapter-list">
+                        <li><a href="read-{2 * number - 1}.html">第{2 * number - 1}章</a></li>
+                        <li><a href="read-{2 * number}.html">第{2 * number}章</a></li>
+                    </ul>
+                    <ul class="pagination">{links}<li><a aria-label="Next" href="{third}">»</a></li></ul>
+                """, "html.parser")
+
+        _, book, chapters = discover(Numbered(), second)
+        self.assertEqual(book["original"], second)
+        self.assertEqual(book["url"], root)
+        self.assertEqual([c["url"] for c in chapters], [root + f"read-{i}.html" for i in range(1, 7)])
+
     def test_engine_persists_directory_snapshot_and_reuses_it_after_failure(self):
         class FailingPages(SamplePages):
             fail = True

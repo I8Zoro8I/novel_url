@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.api import create
 from backend.crawler.engine import Engine
+from backend.export import grouped_export
 from backend.storage import Store, digest
 from tests.test_engine import Fake, URL
 
@@ -52,6 +53,8 @@ class API(unittest.TestCase):
                 self.addCleanup(source_file.unlink, missing_ok=True)
                 self.assertEqual(subprocess.run(["node", "--check", str(source_file)],
                                                 text=True, capture_output=True).returncode, 0)
+                result = subprocess.run(["node", str(source_file)], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 lines = source.splitlines()
                 blocks = []
                 cursor = 0
@@ -73,6 +76,17 @@ class API(unittest.TestCase):
         self.assertEqual(self.c.patch(path, json={"alias": "新", "category": "文"}).json()["alias"], "新")
         self.assertEqual(self.c.delete(path).status_code, 200)
         self.assertFalse(self.c.get("/api/books").json())
+
+    def test_large_js_export_keeps_chapter_ranges_in_zip_order(self):
+        chapter = {"title": "Chapter", "sha": self.s.stage(
+            "book", {"id": "chapter", "url": URL}, "Example body.", 1)}
+        book = {"alias": "", "title": "Book", "author": "", "version": "test"}
+        path = grouped_export(self.s, book, [chapter] * 1001, "js", 100)
+        ranges = [(i, min(i + 99, 1001)) for i in range(1, 1002, 100)]
+        with zipfile.ZipFile(path) as archive:
+            self.assertEqual(archive.namelist(), [
+                f"Book_{first:04d}-{last:04d}.js" for first, last in ranges
+            ])
 
     def test_devices(self):
         key = "progress:" + "0" * 24

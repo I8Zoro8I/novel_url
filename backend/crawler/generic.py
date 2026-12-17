@@ -11,6 +11,7 @@ from .heuristics import (
     directory_link,
     metadata,
     next_page,
+    numbered_catalogue_pager,
     page_type,
     plain_text,
     same_book,
@@ -110,6 +111,14 @@ class Generic(Adapter):
         linked_directory = directory_link(soup, url)
         if linked_directory:
             return linked_directory
+        pager = numbered_catalogue_pager(soup, url)
+        if pager and pager[0] > 1:
+            read_url = value(soup, 'meta[property="og:novel:read_url"]')
+            if read_url:
+                address = normal(read_url, url)
+                folder = urlsplit(url).path.rpartition("/")[0] + "/"
+                if same_book(url, address) and urlsplit(address).path == folder and address != url:
+                    return address
         if self.custom.get("links") and soup.select_one(self.links):
             return url
         if kind == "chapter" and not soup.select_one('.chapter-list, #chapters, [itemprop="hasPart"]'):
