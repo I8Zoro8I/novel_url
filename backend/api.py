@@ -57,7 +57,7 @@ def create(store: Store, engine=None, addresses=(), downloads=()):
         finally:
             engine.close()
 
-    app = FastAPI(title="拾卷", version="1.1.6", lifespan=lifespan, redoc_url=None)
+    app = FastAPI(title="拾卷", version="1.1.7", lifespan=lifespan, redoc_url=None)
 
     @app.exception_handler(ValueError)
     async def invalid(request, exc):
